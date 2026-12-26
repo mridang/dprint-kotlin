@@ -1,5 +1,6 @@
 import com.github.spotbugs.snom.Effort
 import com.github.spotbugs.snom.SpotBugsTask
+import org.apache.tools.ant.filters.ReplaceTokens
 
 plugins {
     id "java"
@@ -31,13 +32,14 @@ java {
 // classes of the same name in src/main/java, which come before ktfmt on the class path.
 def ktfmtVersion = '0.65.1'
 def teavmVersion = '0.12.3'
-def generatedDir = layout.buildDirectory.dir('generated/java')
+def generatedDir = layout.buildDirectory.dir('generated/factory')
 
 sourceSets {
     generator
     teavmPlugin
     chainStart
     main {
+        java.srcDir(layout.buildDirectory.dir('generated/version'))
         java.srcDir(generatedDir)
     }
 }
@@ -46,99 +48,6 @@ configurations {
     teavm
     oracle
     generatorImplementation.extendsFrom implementation
-}
-
-dependencies {
-    implementation "org.jetbrains.kotlinx:ktfmt:${ktfmtVersion}"
-    // The released ktfmt, which the tests run in its own class loader to get the expected output.
-    oracle "org.jetbrains.kotlinx:ktfmt:${ktfmtVersion}:with-dependencies"
-
-    compileOnly "org.teavm:teavm-interop:${teavmVersion}"
-    teavm "org.teavm:teavm-cli:${teavmVersion}"
-    teavm "org.teavm:teavm-classlib:${teavmVersion}"
-    teavmPluginImplementation "org.teavm:teavm-core:${teavmVersion}"
-    testImplementation sourceSets.teavmPlugin.output
-    testImplementation "org.teavm:teavm-core:${teavmVersion}"
-
-	checkstyle group: 'com.puppycrawl.tools', name: 'checkstyle', version: '10.23.1'
-    errorprone group: 'com.uber.nullaway', name: 'nullaway', version: '0.12.2'
-	errorprone group: 'com.google.errorprone', name: 'error_prone_core', version: '2.36.0'
-	spotbugsPlugins group: 'com.h3xstream.findsecbugs', name: 'findsecbugs-plugin', version: '1.13.0'
-    spotbugs group: 'com.github.spotbugs', name: 'spotbugs', version: '4.8.6'
-	jacocoAgent group: 'org.jacoco', name: 'org.jacoco.agent', version: '0.8.12'
-	jacocoAnt group: 'org.jacoco', name: 'org.jacoco.ant', version: '0.8.12'
-    testImplementation group: 'org.junit.jupiter', name: 'junit-jupiter', version: '5.11.4'
-    testImplementation 'com.dylibso.chicory:runtime:1.5.1'
-    testImplementation 'com.dylibso.chicory:compiler:1.5.1'
-    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
-}
-
-// Binaryen is pinned and kept in the Gradle user home, so repeat builds reuse it from the cache.
-def binaryenVersion = '132'
-def binaryenPlatform = org.gradle.internal.os.OperatingSystem.current().macOsX
-        ? (System.getProperty('os.arch') == 'aarch64' ? 'arm64-macos' : 'x86_64-macos')
-        : 'x86_64-linux'
-def binaryenHome = gradle.gradleUserHomeDir.toPath().resolve("binaryen/${binaryenVersion}-${binaryenPlatform}").toFile()
-
-tasks.register('downloadBinaryen', Download) {
-    src "https://github.com/WebAssembly/binaryen/releases/download/version_${binaryenVersion}/binaryen-version_${binaryenVersion}-${binaryenPlatform}.tar.gz"
-    dest new File(binaryenHome, 'binaryen.tar.gz')
-    overwrite false
-}
-
-tasks.register('extractBinaryen', Copy) {
-    dependsOn 'downloadBinaryen'
-    from { tarTree(resources.gzip(new File(binaryenHome, 'binaryen.tar.gz'))) }
-    into new File(binaryenHome, 'dist')
-    eachFile { it.path = it.path.substring(it.path.indexOf('/') + 1) }
-    includeEmptyDirs = false
-}
-
-def binaryen = { String tool -> new File(binaryenHome, "dist/bin/${tool}").path }
-
-// ktfmt's test cases, which the tests format with both the module and the released ktfmt.
-tasks.register('downloadKtfmtCases', Download) {
-    src "https://github.com/facebook/ktfmt/archive/refs/tags/v${ktfmtVersion}.tar.gz"
-    dest layout.buildDirectory.file("ktfmt-${ktfmtVersion}.tar.gz")
-    overwrite false
-}
-
-tasks.register('ktfmtCases', Sync) {
-    dependsOn 'downloadKtfmtCases'
-    from { tarTree(resources.gzip(layout.buildDirectory.file("ktfmt-${ktfmtVersion}.tar.gz"))) }
-    into layout.buildDirectory.dir('ktfmt-cases')
-    include '*/core/src/test/resources/cases/**'
-    includeEmptyDirs = false
-    eachFile { it.path = it.path.substring(it.path.indexOf('/cases/') + '/cases/'.length()) }
-}
-
-tasks.register('generatePsiFactory', JavaExec) {
-    def out = generatedDir
-    classpath = sourceSets.generator.runtimeClasspath
-    mainClass = 'GeneratePsiFactory'
-    args out.get().asFile.path
-    outputs.dir(out.map { it.dir('dev/mridang/dprint') }.map { it.asFile })
-}
-
-tasks.register('generatePluginVersion') {
-    def out = generatedDir.map { it.file('dev/mridang/dprint/PluginVersion.java') }
-    def pluginVersion = project.version.toString()
-    inputs.property('version', pluginVersion)
-    outputs.file(out)
-    doLast {
-        def file = out.get().asFile
-        file.parentFile.mkdirs()
-        file.text = 'package dev.mridang.dprint;\n\n' +
-                '/** The version of the plugin, generated from the Gradle project version. */\n' +
-                'public final class PluginVersion {\n' +
-                '  /** The plugin version. */\n' +
-                "  public static final String VERSION = \"${pluginVersion}\";\n\n" +
-                '  private PluginVersion() {}\n}\n'
-    }
-}
-
-tasks.named('compileJava') {
-    dependsOn 'generatePsiFactory', 'generatePluginVersion'
 }
 
 javadoc {
@@ -237,12 +146,6 @@ test {
 			required = true
 		}
 	}
-	dependsOn 'wasm'
-	dependsOn 'ktfmtCases'
-	systemProperty 'plugin.wasm', layout.buildDirectory.file('kotlin.wasm').get().asFile.path
-	systemProperty 'ktfmt.cases', layout.buildDirectory.dir('ktfmt-cases').get().asFile.path
-	systemProperty 'ktfmt.jar', configurations.oracle.asPath
-	maxHeapSize = '3g'
 	systemProperty 'java.awt.headless', 'true'
 	maxParallelForks = (int) (Runtime.runtime.availableProcessors() / 2 + 1)
 	finalizedBy jacocoTestReport // report is always generated after tests run
@@ -253,96 +156,95 @@ jacocoTestReport {
 }
 
 spotless {
-    java {
-        target 'src/**/*.java'
-        googleJavaFormat()
-    }
+	java {
+		target '**/*.java'
+		targetExclude 'build/**/*'
+		googleJavaFormat()
+	}
+}
+
+dependencies {
+    implementation group: 'org.jetbrains.kotlinx', name: 'ktfmt', version: ktfmtVersion
+    // The released ktfmt, which the tests run in its own class loader to get the expected output.
+    oracle group: 'org.jetbrains.kotlinx', name: 'ktfmt', version: ktfmtVersion, classifier: 'with-dependencies'
+    generatorImplementation group: 'com.squareup', name: 'javapoet', version: '1.13.0'
+    checkstyle group: 'com.puppycrawl.tools', name: 'checkstyle', version: '10.23.1'
+    errorprone group: 'com.uber.nullaway', name: 'nullaway', version: '0.12.2'
+    errorprone group: 'com.google.errorprone', name: 'error_prone_core', version: '2.36.0'
+    spotbugsPlugins group: 'com.h3xstream.findsecbugs', name: 'findsecbugs-plugin', version: '1.13.0'
+    spotbugs group: 'com.github.spotbugs', name: 'spotbugs', version: '4.8.6'
+    jacocoAgent group: 'org.jacoco', name: 'org.jacoco.agent', version: '0.8.12'
+    jacocoAnt group: 'org.jacoco', name: 'org.jacoco.ant', version: '0.8.12'
+    compileOnly group: 'org.teavm', name: 'teavm-interop', version: teavmVersion
+    teavm group: 'org.teavm', name: 'teavm-cli', version: teavmVersion
+    teavm group: 'org.teavm', name: 'teavm-classlib', version: teavmVersion
+    teavmPluginImplementation group: 'org.teavm', name: 'teavm-core', version: teavmVersion
+    testImplementation sourceSets.teavmPlugin.output
+    testImplementation group: 'org.teavm', name: 'teavm-core', version: teavmVersion
+    testImplementation group: 'org.junit.jupiter', name: 'junit-jupiter', version: '5.11.4'
+    testImplementation group: 'com.dylibso.chicory', name: 'runtime', version: '1.5.1'
+    testImplementation group: 'com.dylibso.chicory', name: 'compiler', version: '1.5.1'
+    testRuntimeOnly group: 'org.junit.platform', name: 'junit-platform-launcher'
+}
+
+// ktfmt's test cases, which the tests format with both the module and the released ktfmt.
+tasks.register('downloadKtfmtCases', Download) {
+    src "https://github.com/facebook/ktfmt/archive/refs/tags/v${ktfmtVersion}.tar.gz"
+    dest layout.buildDirectory.file("ktfmt-${ktfmtVersion}.tar.gz")
+    overwrite false
+}
+
+tasks.register('ktfmtCases', Sync) {
+    dependsOn 'downloadKtfmtCases'
+    from { tarTree(resources.gzip(layout.buildDirectory.file("ktfmt-${ktfmtVersion}.tar.gz"))) }
+    into layout.buildDirectory.dir('ktfmt-cases')
+    include '*/core/src/test/resources/cases/**'
+    includeEmptyDirs = false
+    eachFile { it.path = it.path.substring(it.path.indexOf('/cases/') + '/cases/'.length()) }
+}
+
+tasks.register('generateVersion', Copy) {
+    from 'src/templates/java'
+    into layout.buildDirectory.dir('generated/version')
+    inputs.property('version', project.version.toString())
+    filter(ReplaceTokens, tokens: [version: project.version.toString()])
+}
+
+tasks.register('generatePsiFactory', JavaExec) {
+    classpath = sourceSets.generator.runtimeClasspath
+    mainClass = 'GeneratePsiFactory'
+    args generatedDir.get().asFile.path
+    outputs.dir(generatedDir)
+}
+
+// Each release changes the version constant, which is not a change to the documented API.
+tasks.named('javadoc') {
+    exclude '**/PluginVersion.java'
+}
+
+tasks.named('compileJava') {
+    dependsOn 'generateVersion', 'generatePsiFactory'
+}
+
+tasks.named('test') {
+    dependsOn 'ktfmtCases'
+    systemProperty 'ktfmt.cases', layout.buildDirectory.dir('ktfmt-cases').get().asFile.path
+    systemProperty 'ktfmt.jar', configurations.oracle.asPath
 }
 
 ['checkstyleGenerator', 'pmdGenerator', 'spotbugsGenerator'].each { name ->
     tasks.matching { it.name == name }.configureEach { enabled = false }
 }
 
-['checkstyleChainStart', 'pmdChainStart', 'spotbugsChainStart'].each { name ->
-    tasks.matching { it.name == name }.configureEach { enabled = false }
+tasks.named('compileGeneratorJava') {
+    options.errorprone.enabled = false
 }
 
-['compileChainStartJava', 'compileGeneratorJava'].each {
-    tasks.named(it) {
-        options.errorprone.enabled = false
-    }
-}
-
-def launcher = javaToolchains.launcherFor {
+ext.teavmExecutable = javaToolchains.launcherFor {
     languageVersion = JavaLanguageVersion.of(21)
-}
+}.get().executablePath.asFile.path
+ext.teavmExtraClasses = files()
+ext.teavmDependencies = []
 
-tasks.register('teavmWasm', Exec) {
-    def out = layout.buildDirectory.dir('teavm').get().asFile
-    def application = files(sourceSets.teavmPlugin.output, sourceSets.main.runtimeClasspath
-            .filter { it.exists() && !it.name.startsWith('teavm') })
-    dependsOn 'classes', 'teavmPluginClasses'
-    inputs.files(application)
-    inputs.files(configurations.teavm)
-    outputs.dir(out)
-    doFirst {
-        out.deleteDir()
-        out.mkdirs()
-    }
-    executable = launcher.get().executablePath.asFile.path
-    argumentProviders.add({
-        ['-cp', (configurations.teavm.files + application.files).collect { it.path }.join(':'),
-         'org.teavm.cli.TeaVMRunner', '-t', 'wasm', '-O', '2', '--strict',
-         '--min-heap', '768', '--max-heap', '1536',
-         '-d', out.path, '-f', 'plugin.wasm', 'dev.mridang.dprint.Plugin']
-    } as CommandLineArgumentProvider)
-}
-
-// dprint's host supplies only its own imports, so the TeaVM imports (log, clock, sqrt) are removed.
-tasks.register('stripImports', Exec) {
-    dependsOn 'extractBinaryen'
-    dependsOn 'teavmWasm'
-    def input = layout.buildDirectory.file('teavm/plugin.wasm').get().asFile
-    def output = layout.buildDirectory.file('teavm/stripped.wasm').get().asFile
-    inputs.file(input)
-    outputs.file(output)
-    commandLine binaryen('wasm-opt'), '--remove-imports', '-all', '-o', output.path, input.path
-}
-
-tasks.register('disassemble', Exec) {
-    dependsOn 'extractBinaryen'
-    dependsOn 'stripImports'
-    def input = layout.buildDirectory.file('teavm/stripped.wasm').get().asFile
-    def output = layout.buildDirectory.file('teavm/stripped.wat').get().asFile
-    inputs.file(input)
-    outputs.file(output)
-    commandLine binaryen('wasm-dis'), '-all', input.path, '-o', output.path
-}
-
-// dprint never calls TeaVM's _start export, which sets up the heap, so it is chained into the
-// start section of the module.
-tasks.register('chainStart', JavaExec) {
-    dependsOn 'disassemble'
-    def input = layout.buildDirectory.file('teavm/stripped.wat').get().asFile
-    def output = layout.buildDirectory.file('teavm/chained.wat').get().asFile
-    inputs.file(input)
-    outputs.file(output)
-    javaLauncher = launcher
-    classpath = sourceSets.chainStart.runtimeClasspath
-    mainClass = 'ChainStart'
-    args input.path, output.path
-}
-
-tasks.register('wasm', Exec) {
-    dependsOn 'extractBinaryen'
-    dependsOn 'chainStart'
-    def input = layout.buildDirectory.file('teavm/chained.wat').get().asFile
-    def output = layout.buildDirectory.file('kotlin.wasm').get().asFile
-    inputs.file(input)
-    outputs.file(output)
-    commandLine binaryen('wasm-as'), '-all', input.path, '-o', output.path
-}
-
-tasks.named('assemble') {
-    dependsOn 'wasm'
-}
+ext.downloadType = Download
+apply from: 'gradle/wasm.gradle'
