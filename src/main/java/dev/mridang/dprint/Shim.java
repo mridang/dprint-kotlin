@@ -152,6 +152,26 @@ public final class Shim {
   }
 
   /**
+   * Stand-in for {@code Math.sqrt}.
+   *
+   * @param value the value
+   * @return the square root
+   */
+  public static double sqrt(double value) {
+    if (value < 0) {
+      return Double.NaN;
+    }
+    if (value == 0 || Double.isNaN(value) || Double.isInfinite(value)) {
+      return value;
+    }
+    double root = Double.longBitsToDouble((Double.doubleToLongBits(value) >> 1) + (1023L << 51));
+    for (int i = 0; i < 6; i++) {
+      root = (root + value / root) / 2;
+    }
+    return root;
+  }
+
+  /**
    * Stand-in for {@code Array.newInstance} for the arrays of PSI stubs.
    *
    * @param type the class

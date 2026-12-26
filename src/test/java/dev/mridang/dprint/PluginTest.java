@@ -203,6 +203,12 @@ class PluginTest {
   }
 
   @Test
+  void keepsTheStyleOfEachConfiguration() {
+    long length = instance.export("get_resolved_config").apply(3)[0];
+    assertEquals("{\"style\":\"kotlinlang\"}", read(length));
+  }
+
+  @Test
   void diagnosesAnUnknownStyle() {
     send("{\"plugin\":{\"style\":\"android\"},\"global\":{}}");
     instance.export("register_config").apply(9);

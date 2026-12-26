@@ -163,8 +163,9 @@ public final class Redirects implements TeaVMPlugin, ClassHolderTransformer {
     for (MethodHolder method : cls.getMethods()) {
       useStrongReferences(method);
       removeThreading(method);
-      if (owner.equals("java.lang.Math") && method.getName().equals("ceil")) {
-        // TeaVM imports ceil from the host, and dprint supplies no imports.
+      if (owner.equals("java.lang.Math")
+          && (method.getName().equals("ceil") || method.getName().equals("sqrt"))) {
+        // TeaVM imports these from the host, and dprint supplies no imports.
         implementInShim(method);
       }
     }
@@ -427,17 +428,24 @@ public final class Redirects implements TeaVMPlugin, ClassHolderTransformer {
     block.add(new ExitInstruction());
   }
 
-  /** Math.ceil is an import of TeaVM, and dprint supplies none. */
+  /** Gives a method that TeaVM imports from the host a body that calls the shim. */
   private static void implementInShim(MethodHolder method) {
     method.getAnnotations().remove("org.teavm.interop.Import");
-    BasicBlock block = newBody(method);
-    Variable value = block.getProgram().createVariable();
+    method.getModifiers().remove(ElementModifier.NATIVE);
+    Program program = new Program();
+    program.createVariable();
+    Variable argument = program.createVariable();
+    Variable value = program.createVariable();
     InvokeInstruction invoke = new InvokeInstruction();
     invoke.setType(InvocationType.SPECIAL);
-    invoke.setMethod(new MethodReference(SHIM, MethodDescriptor.parse("ceil(D)D")));
-    invoke.setArguments(block.getProgram().variableAt(1));
+    invoke.setMethod(new MethodReference(SHIM, MethodDescriptor.parse(method.getName() + "(D)D")));
+    invoke.setArguments(argument);
     invoke.setReceiver(value);
+    ExitInstruction exit = new ExitInstruction();
+    exit.setValueToReturn(value);
+    BasicBlock block = program.createBasicBlock();
     block.add(invoke);
-    returnValue(block, value);
+    block.add(exit);
+    method.setProgram(program);
   }
 }
