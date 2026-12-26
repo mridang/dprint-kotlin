@@ -8,6 +8,7 @@ import com.dylibso.chicory.runtime.Instance;
 import com.dylibso.chicory.runtime.Memory;
 import com.dylibso.chicory.wasm.Parser;
 import com.dylibso.chicory.wasm.WasmModule;
+import com.dylibso.chicory.wasm.types.ExportSection;
 import java.io.File;
 import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
@@ -19,6 +20,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -154,6 +156,15 @@ class PluginTest {
     for (int style = 0; style < STYLES.length; style++) {
       assertMatchesKtfmt(path, style, source);
     }
+  }
+
+  @Test
+  void isNotAWasiCommand() {
+    ExportSection exports =
+        Parser.parse(new File(System.getProperty("plugin.wasm"))).exportSection();
+    assertTrue(
+        IntStream.range(0, exports.exportCount())
+            .noneMatch(i -> "_start".equals(exports.getExport(i).name())));
   }
 
   @Test
