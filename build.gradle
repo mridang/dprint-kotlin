@@ -217,6 +217,11 @@ tasks.register('generatePsiFactory', JavaExec) {
     outputs.dir(generatedDir)
 }
 
+// Each release changes the version constant, which is not a change to the documented API.
+tasks.named('javadoc') {
+    exclude '**/PluginVersion.java'
+}
+
 tasks.named('compileJava') {
     dependsOn 'generateVersion', 'generatePsiFactory'
 }
