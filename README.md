@@ -12,7 +12,7 @@ Add the plugin to your dprint configuration.
 {
   "$schema": "https://dprint.dev/schemas/v0.json",
   "plugins": [
-    "https://github.com/mridang/dprint-kotlin/releases/download/v1.0.2/kotlin.wasm"
+    "https://github.com/mridang/dprint-kotlin/releases/download/v1.0.3/kotlin.wasm"
   ],
   "includes": ["**/*.{kt,kts}"]
 }
